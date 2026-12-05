@@ -1,0 +1,43 @@
+## .NET
+bin/
+obj/
+out/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.rsuser
+[Bb]uild/
+[Ll]og/
+[Ll]ogs/
+*.log
+*.vspscc
+*.vssscc
+.vs/
+*.ncrunch*
+*.local.json
+appsettings.*.local.json
+
+## Secrets / local env
+.env
+.env.*
+!.env.example
+secrets.json
+
+## OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+*.swp
+*~
+
+## Test / coverage
+TestResults/
+coverage/
+*.coverage
+*.coveragexml
+
+## Hangfire / temp
+*.db
+*.db-shm
+*.db-wal

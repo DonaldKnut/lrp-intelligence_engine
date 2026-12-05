@@ -1,0 +1,6 @@
+@Lrp.Api_HostAddress = http://localhost:5211
+
+GET {{Lrp.Api_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
