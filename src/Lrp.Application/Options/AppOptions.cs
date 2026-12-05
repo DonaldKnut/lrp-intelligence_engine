@@ -12,10 +12,20 @@ public sealed class AppOptions
 public sealed class DatabaseOptions
 {
     public const string SectionName = "Database";
-    /// <summary>Always Microsoft SQL Server for LRP (bank / Express / LocalDB / full).</summary>
+
+    /// <summary>
+    /// SqlServer (default / bank / Azure SQL) or Postgres | PostgreSQL | Neon (demo / Render).
+    /// </summary>
     public string Provider { get; set; } = "SqlServer";
+
+    /// <summary>
+    /// Optional full connection string. For Neon, paste the pooled URI or Npgsql string here.
+    /// Also reads env <c>DATABASE_URL</c> when Provider is Postgres/Neon.
+    /// </summary>
+    public string? ConnectionString { get; set; }
+
     public string Host { get; set; } = "localhost\\SQLEXPRESS";
-    /// <summary>Used only for default instances (Host without \). Named instances ignore Port.</summary>
+    /// <summary>SQL Server default 1433; Postgres/Neon default 5432.</summary>
     public int Port { get; set; } = 1433;
     public string Username { get; set; } = "sa";
     public string Password { get; set; } = "Your_strong_Password123";
@@ -23,11 +33,31 @@ public sealed class DatabaseOptions
     public bool Encrypt { get; set; } = true;
     public bool TrustServerCertificate { get; set; } = true;
     public bool Logging { get; set; }
-    /// <summary>When true, use Integrated Security (Windows auth) instead of SQL login.</summary>
+    /// <summary>SQL Server only: Windows auth.</summary>
     public bool IntegratedSecurity { get; set; }
+
+    public bool IsPostgres =>
+        Provider.Equals("Postgres", StringComparison.OrdinalIgnoreCase)
+        || Provider.Equals("PostgreSQL", StringComparison.OrdinalIgnoreCase)
+        || Provider.Equals("Neon", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsSqlServer => !IsPostgres;
 
     public string BuildConnectionString()
     {
+        if (!string.IsNullOrWhiteSpace(ConnectionString))
+            return NormalizeConnectionString(ConnectionString);
+
+        var databaseUrl = Environment.GetEnvironmentVariable("DATABASE_URL");
+        if (IsPostgres && !string.IsNullOrWhiteSpace(databaseUrl))
+            return NormalizeConnectionString(databaseUrl);
+
+        if (IsPostgres)
+        {
+            var port = Port == 1433 ? 5432 : Port;
+            return $"Host={Host};Port={port};Database={Database};Username={Username};Password={Password};SSL Mode=Require;Trust Server Certificate=true";
+        }
+
         var isNamedOrLocalDb = Host.Contains('\\', StringComparison.Ordinal)
             || Host.Contains("(localdb)", StringComparison.OrdinalIgnoreCase);
         var server = isNamedOrLocalDb ? Host : $"{Host},{Port}";
@@ -35,6 +65,42 @@ public sealed class DatabaseOptions
             ? "Integrated Security=True;"
             : $"User Id={Username};Password={Password};";
         return $"Server={server};Database={Database};{auth}Encrypt={(Encrypt ? "True" : "False")};TrustServerCertificate={(TrustServerCertificate ? "True" : "False")};MultipleActiveResultSets=true";
+    }
+
+    /// <summary>Accepts Neon <c>postgresql://...</c> URIs or Npgsql key=value strings.</summary>
+    public static string NormalizeConnectionString(string value)
+    {
+        var trimmed = value.Trim().Trim('"');
+        if (!trimmed.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase)
+            && !trimmed.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase))
+            return trimmed;
+
+        // Convert URI → Npgsql key/value (handles userinfo + sslmode query).
+        var uri = new Uri(trimmed.Replace("postgresql://", "http://", StringComparison.OrdinalIgnoreCase)
+            .Replace("postgres://", "http://", StringComparison.OrdinalIgnoreCase));
+        var userInfo = uri.UserInfo.Split(':', 2);
+        var user = Uri.UnescapeDataString(userInfo[0]);
+        var pass = userInfo.Length > 1 ? Uri.UnescapeDataString(userInfo[1]) : "";
+        var dbName = uri.AbsolutePath.Trim('/');
+        var ssl = "Require";
+        var query = uri.Query.TrimStart('?');
+        foreach (var part in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var kv = part.Split('=', 2);
+            if (kv.Length == 2 && kv[0].Equals("sslmode", StringComparison.OrdinalIgnoreCase))
+            {
+                ssl = kv[1] switch
+                {
+                    "disable" => "Disable",
+                    "prefer" => "Prefer",
+                    "verify-full" => "VerifyFull",
+                    _ => "Require"
+                };
+            }
+        }
+
+        var port = uri.Port > 0 ? uri.Port : 5432;
+        return $"Host={uri.Host};Port={port};Database={dbName};Username={user};Password={pass};SSL Mode={ssl};Trust Server Certificate=true";
     }
 }
 

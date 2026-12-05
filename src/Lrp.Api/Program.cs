@@ -117,7 +117,11 @@ builder.Services.AddRateLimiter(options =>
 });
 
 var dbOpts = builder.Configuration.GetSection(DatabaseOptions.SectionName).Get<DatabaseOptions>() ?? new DatabaseOptions();
-builder.Services.AddHealthChecks().AddSqlServer(dbOpts.BuildConnectionString());
+var health = builder.Services.AddHealthChecks();
+if (dbOpts.IsPostgres)
+    health.AddNpgSql(dbOpts.BuildConnectionString());
+else
+    health.AddSqlServer(dbOpts.BuildConnectionString());
 
 var appOptions = builder.Configuration.GetSection(AppOptions.SectionName).Get<AppOptions>() ?? new AppOptions();
 builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
@@ -146,11 +150,11 @@ using (var scope = app.Services.CreateScope())
     var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Startup");
     try
     {
-        await DevSeed.EnsureSeedAsync(db, hasher, env, logger);
+        await DevSeed.EnsureSeedAsync(db, hasher, env, logger, dbOpts);
     }
     catch (Exception ex)
     {
-        logger.LogWarning(ex, "Database migrate/seed skipped (is SQL Server running?). API will still start.");
+        logger.LogWarning(ex, "Database migrate/seed skipped (is the database reachable?). API will still start.");
     }
 }
 

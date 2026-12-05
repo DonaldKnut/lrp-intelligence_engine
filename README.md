@@ -15,30 +15,54 @@ Feature-parity port of the NestJS backend for bank-friendly .NET stacks. Public 
 ## Prerequisites
 
 - .NET SDK 8+
-- **Microsoft SQL Server** (Express / Developer / full — same engine banks use)
-- Optional: Redis only if you later swap Hangfire storage; Hangfire uses SQL Server here
+- Database (pick one):
+  - **SQL Server** (Express / Azure SQL) — bank / production path
+  - **Neon Postgres** — free demo / Render path (`Database:Provider=Neon`)
+- Hangfire jobs require SQL Server (`Queue:Enabled=true`); keep queue **off** on Neon demos
+
+## Database providers
+
+| Provider | Config | Schema |
+| --- | --- | --- |
+| `SqlServer` (default) | Host / user / password or Azure SQL | EF migrations |
+| `Neon` / `Postgres` | `Database__ConnectionString` = Neon URI, or `DATABASE_URL` | `EnsureCreated` + seed (demo) |
+
+Switch later by changing env only — no code change.
+
+### Neon (demo)
+
+1. Create a project at [neon.tech](https://neon.tech) → copy the connection string  
+2. Set:
+
+```env
+Database__Provider=Neon
+Database__ConnectionString=postgresql://USER:PASSWORD@ep-xxx.region.aws.neon.tech/neondb?sslmode=require
+```
+
+See `.env.txt` for a full Render paste template.
+
+### Azure SQL (later)
+
+```env
+Database__Provider=SqlServer
+Database__Host=YOUR_SERVER.database.windows.net
+Database__Database=lrp_revenue
+Database__Username=lrp_admin
+Database__Password=...
+Database__IntegratedSecurity=false
+Database__Encrypt=true
+Database__TrustServerCertificate=false
+```
 
 ## Deploy on Render
 
 1. Push this repo to GitHub (already: `DonaldKnut/lrp-intelligence_engine`).
-2. In [Render](https://dashboard.render.com) → **New** → **Blueprint** and select the repo (uses `render.yaml`), **or** **Web Service** → Docker:
+2. In [Render](https://dashboard.render.com) → **New** → **Web Service** → Docker:
    - Dockerfile path: `src/Lrp.Api/Dockerfile`
    - Docker build context: repo root `.`
-3. Set env vars (Dashboard → Environment):
-
-| Key | Example |
-| --- | --- |
-| `Database__Host` | your SQL host (Azure SQL / managed SQL — Render has no SQL Server) |
-| `Database__Username` | SQL login |
-| `Database__Password` | SQL password |
-| `Database__Database` | `lrp_revenue` |
-| `Database__IntegratedSecurity` | `false` |
-| `App__CorsOrigins__0` | your frontend origin e.g. `https://your-app.vercel.app` |
-| `Jwt__AccessSecret` | long random string (32+) |
-| `Jwt__RefreshSecret` | long random string (32+) |
-
-4. Health check path: `/api/v1/health` · public URL will look like `https://lrp-intelligence-engine.onrender.com`
-5. Frontend API base: that Render URL + `/api/v1`
+3. **Add from .env** using `.env.txt` (Neon mode for demo).
+4. Health check path: `/api/v1/health`
+5. Frontend API base: `https://<service>.onrender.com/api/v1`
 
 Local Docker smoke test:
 

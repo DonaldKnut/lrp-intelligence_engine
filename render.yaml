@@ -11,12 +11,20 @@ services:
         value: Staging
       - key: Auth__RequirePhoneVerification
         value: "false"
+      - key: Queue__Enabled
+        value: "false"
       - key: App__CorsOrigins__0
         sync: false
       - key: Jwt__AccessSecret
         generateValue: true
       - key: Jwt__RefreshSecret
         generateValue: true
+      # Demo default: Neon. Paste URI from neon.tech console.
+      - key: Database__Provider
+        value: Neon
+      - key: Database__ConnectionString
+        sync: false
+      # Later (Azure SQL): set Provider=SqlServer and fill these instead of ConnectionString.
       - key: Database__Host
         sync: false
       - key: Database__Port

@@ -40,9 +40,13 @@ public static class DependencyInjection
         services.Configure<EbsOptions>(configuration.GetSection(EbsOptions.SectionName));
 
         var db = configuration.GetSection(DatabaseOptions.SectionName).Get<DatabaseOptions>() ?? new DatabaseOptions();
+        var connectionString = db.BuildConnectionString();
         services.AddDbContext<AppDbContext>(options =>
         {
-            options.UseSqlServer(db.BuildConnectionString());
+            if (db.IsPostgres)
+                options.UseNpgsql(connectionString);
+            else
+                options.UseSqlServer(connectionString);
             if (db.Logging) options.EnableSensitiveDataLogging();
         });
         services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
@@ -97,18 +101,19 @@ public static class DependencyInjection
         services.AddAuthorization();
 
         var queue = configuration.GetSection(QueueOptions.SectionName).Get<QueueOptions>() ?? new QueueOptions();
-        if (queue.Enabled)
+        if (queue.Enabled && db.IsSqlServer)
         {
             services.AddHangfire(config => config
                 .SetDataCompatibilityLevel(CompatibilityLevel.Version_180)
                 .UseSimpleAssemblyNameTypeSerializer()
                 .UseRecommendedSerializerSettings()
-                .UseSqlServerStorage(db.BuildConnectionString(), new SqlServerStorageOptions
+                .UseSqlServerStorage(connectionString, new SqlServerStorageOptions
                 {
                     PrepareSchemaIfNecessary = true
                 }));
             services.AddHangfireServer();
         }
+        // Neon/Postgres demos: leave Queue:Enabled=false (Hangfire storage is SQL Server-only).
 
         return services;
     }

@@ -1,4 +1,5 @@
 using Lrp.Application.Common;
+using Lrp.Application.Options;
 using Lrp.Domain.Entities;
 using Lrp.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -14,6 +15,7 @@ public static class DevSeed
         IPasswordHasher passwordHasher,
         IHostEnvironment env,
         ILogger logger,
+        DatabaseOptions? databaseOptions = null,
         CancellationToken cancellationToken = default)
     {
         if (env.IsProduction())
@@ -22,8 +24,16 @@ public static class DevSeed
             return;
         }
 
-        if ((await db.Database.GetPendingMigrationsAsync(cancellationToken)).Any() ||
-            (await db.Database.GetAppliedMigrationsAsync(cancellationToken)).Any())
+        databaseOptions ??= new DatabaseOptions();
+
+        if (databaseOptions.IsPostgres)
+        {
+            // SQL Server migrations are T-SQL; Neon/Postgres uses EnsureCreated for demo schema.
+            await db.Database.EnsureCreatedAsync(cancellationToken);
+            logger.LogInformation("Postgres/Neon schema ensured via EnsureCreated (demo mode)");
+        }
+        else if ((await db.Database.GetPendingMigrationsAsync(cancellationToken)).Any() ||
+                 (await db.Database.GetAppliedMigrationsAsync(cancellationToken)).Any())
         {
             await db.Database.MigrateAsync(cancellationToken);
         }
