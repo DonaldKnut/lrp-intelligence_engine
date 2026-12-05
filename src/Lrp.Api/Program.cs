@@ -13,6 +13,11 @@ using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Render (and most PaaS) inject PORT — bind 0.0.0.0 so the proxy can reach the app.
+var port = Environment.GetEnvironmentVariable("PORT");
+if (!string.IsNullOrWhiteSpace(port))
+    builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
+
 builder.Host.UseSerilog((ctx, cfg) =>
     cfg.ReadFrom.Configuration(ctx.Configuration)
         .Enrich.FromLogContext()
@@ -21,7 +26,46 @@ builder.Host.UseSerilog((ctx, cfg) =>
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddScoped<Lrp.Api.Controllers.AppDbContextHealth>();
-builder.Services.AddControllers();
+builder.Services.AddControllers()
+    .ConfigureApiBehaviorOptions(options =>
+    {
+        options.InvalidModelStateResponseFactory = context =>
+        {
+            var logger = context.HttpContext.RequestServices
+                .GetRequiredService<ILoggerFactory>()
+                .CreateLogger("ModelValidation");
+
+            var errors = context.ModelState
+                .Where(kv => kv.Value is { Errors.Count: > 0 })
+                .SelectMany(kv => kv.Value!.Errors.Select(e => new
+                {
+                    field = kv.Key,
+                    error = string.IsNullOrWhiteSpace(e.ErrorMessage) ? e.Exception?.Message ?? "Invalid" : e.ErrorMessage
+                }))
+                .ToList();
+
+            var path = context.HttpContext.Request.Path.Value ?? "";
+            var method = context.HttpContext.Request.Method;
+            logger.LogWarning(
+                "AUTH/API validation failed {Method} {Path}: {Errors}",
+                method,
+                path,
+                string.Join("; ", errors.Select(e => $"{e.field}: {e.error}")));
+
+            var message = errors.Count == 0
+                ? "Validation failed"
+                : string.Join("; ", errors.Select(e => $"{e.field}: {e.error}"));
+
+            return new Microsoft.AspNetCore.Mvc.BadRequestObjectResult(new
+            {
+                statusCode = 400,
+                message,
+                error = "Bad Request",
+                details = errors,
+                timestamp = DateTime.UtcNow.ToString("O")
+            });
+        };
+    });
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
 {

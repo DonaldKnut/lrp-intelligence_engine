@@ -51,16 +51,19 @@ public sealed class PhoneNormalizer : IPhoneNormalizer
 
     public string NormalizeToE164(string phone, string defaultRegion = "NG")
     {
+        if (string.IsNullOrWhiteSpace(phone))
+            throw new BadRequestAppException("Phone number is required");
+
         try
         {
-            var parsed = _util.Parse(phone, defaultRegion);
+            var parsed = _util.Parse(phone.Trim(), defaultRegion);
             if (!_util.IsValidNumber(parsed))
-                throw new BadRequestAppException("Invalid phone number");
+                throw new BadRequestAppException("Invalid phone number (use E.164 like +2348012345678 or local NG format)");
             return _util.Format(parsed, PhoneNumberFormat.E164);
         }
         catch (NumberParseException)
         {
-            throw new BadRequestAppException("Invalid phone number");
+            throw new BadRequestAppException("Invalid phone number (use E.164 like +2348012345678 or local NG format)");
         }
     }
 }

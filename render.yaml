@@ -1,0 +1,35 @@
+services:
+  - type: web
+    name: lrp-intelligence-engine
+    runtime: docker
+    plan: free
+    dockerfilePath: ./src/Lrp.Api/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Staging
+      - key: Auth__RequirePhoneVerification
+        value: "false"
+      - key: App__CorsOrigins__0
+        sync: false
+      - key: Jwt__AccessSecret
+        generateValue: true
+      - key: Jwt__RefreshSecret
+        generateValue: true
+      - key: Database__Host
+        sync: false
+      - key: Database__Port
+        value: "1433"
+      - key: Database__Database
+        value: lrp_revenue
+      - key: Database__Username
+        sync: false
+      - key: Database__Password
+        sync: false
+      - key: Database__IntegratedSecurity
+        value: "false"
+      - key: Database__TrustServerCertificate
+        value: "true"
+      - key: Database__Encrypt
+        value: "true"

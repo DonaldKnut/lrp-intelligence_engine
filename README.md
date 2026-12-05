@@ -18,6 +18,35 @@ Feature-parity port of the NestJS backend for bank-friendly .NET stacks. Public 
 - **Microsoft SQL Server** (Express / Developer / full — same engine banks use)
 - Optional: Redis only if you later swap Hangfire storage; Hangfire uses SQL Server here
 
+## Deploy on Render
+
+1. Push this repo to GitHub (already: `DonaldKnut/lrp-intelligence_engine`).
+2. In [Render](https://dashboard.render.com) → **New** → **Blueprint** and select the repo (uses `render.yaml`), **or** **Web Service** → Docker:
+   - Dockerfile path: `src/Lrp.Api/Dockerfile`
+   - Docker build context: repo root `.`
+3. Set env vars (Dashboard → Environment):
+
+| Key | Example |
+| --- | --- |
+| `Database__Host` | your SQL host (Azure SQL / managed SQL — Render has no SQL Server) |
+| `Database__Username` | SQL login |
+| `Database__Password` | SQL password |
+| `Database__Database` | `lrp_revenue` |
+| `Database__IntegratedSecurity` | `false` |
+| `App__CorsOrigins__0` | your frontend origin e.g. `https://your-app.vercel.app` |
+| `Jwt__AccessSecret` | long random string (32+) |
+| `Jwt__RefreshSecret` | long random string (32+) |
+
+4. Health check path: `/api/v1/health` · public URL will look like `https://lrp-intelligence-engine.onrender.com`
+5. Frontend API base: that Render URL + `/api/v1`
+
+Local Docker smoke test:
+
+```powershell
+docker build -f src/Lrp.Api/Dockerfile -t lrp-api .
+docker run --rm -p 8080:8080 -e PORT=8080 lrp-api
+```
+
 ## Run locally (SQL Server Express)
 
 This machine is configured for `localhost\SQLEXPRESS` with Windows auth (`IntegratedSecurity: true`).
@@ -52,9 +81,9 @@ For a company/default instance on port 1433, set in `appsettings.json`:
 | http://localhost:5080/api/v1/health | Health |
 | http://localhost:5080/api/v1 | API base |
 
-**Dev seed** (non-production): phone `+2348000000001` · password `ChangeMe123!` · agency `DEMO-AGENCY`
+**Dev seed** (non-production): phone `+2348000000001` · password `ChangeMe123!` (auto-assigned to seeded DEMO-AGENCY)
 
-**Auth (default):** `Auth:RequirePhoneVerification=false` — register activates immediately and returns tokens; login works with phone + password. Set `true` to require OTP verify before login.
+**Auth (default):** `Auth:RequirePhoneVerification=false` — register with phone, name, password only (agency assigned server-side); tokens returned immediately. Login is phone + password.
 
 Configure connection / JWT in `src/Lrp.Api/appsettings.json` (defaults target the root `docker-compose.yml` SA password).
 

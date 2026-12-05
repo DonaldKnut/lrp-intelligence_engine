@@ -16,13 +16,6 @@ public sealed class RegisterRequest
     [EmailAddress]
     public string? Email { get; set; }
 
-    /// <summary>Agency GUID. Prefer this or <see cref="AgencyCode"/>.</summary>
-    public Guid? AgencyId { get; set; }
-
-    /// <summary>Agency code e.g. DEMO-AGENCY when AgencyId is omitted.</summary>
-    [MaxLength(200)]
-    public string? AgencyCode { get; set; }
-
     [Required, MinLength(8)]
     public string Password { get; set; } = string.Empty;
 }

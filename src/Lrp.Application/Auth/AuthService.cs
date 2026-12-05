@@ -5,6 +5,7 @@ using Lrp.Domain.Entities;
 using Lrp.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Lrp.Application.Auth;
@@ -31,91 +32,115 @@ public sealed class AuthService(
     IOptions<JwtOptions> jwtOptions,
     IOptions<AuthOptions> authOptions,
     IOptions<OtpOptions> otpOptions,
-    IHostEnvironment environment) : IAuthService
+    IHostEnvironment environment,
+    ILogger<AuthService> logger) : IAuthService
 {
     public async Task<object> RegisterAsync(RegisterRequest request, CancellationToken cancellationToken = default)
     {
-        var phoneE164 = phoneNormalizer.NormalizeToE164(request.Phone);
-        if (await db.Users.AnyAsync(u => u.PhoneE164 == phoneE164, cancellationToken))
-            throw new ConflictAppException("Phone number already registered");
+        logger.LogInformation(
+            "Register attempt phoneLen={PhoneLen} hasEmail={HasEmail}",
+            request.Phone?.Length ?? 0,
+            !string.IsNullOrWhiteSpace(request.Email));
 
-        var agency = await ResolveAgencyAsync(request, cancellationToken);
-        var requireVerify = authOptions.Value.RequirePhoneVerification;
-
-        var user = new User
+        try
         {
-            Id = Guid.NewGuid(),
-            PhoneE164 = phoneE164,
-            FirstName = request.FirstName.Trim(),
-            LastName = request.LastName.Trim(),
-            Email = string.IsNullOrWhiteSpace(request.Email) ? null : request.Email.Trim().ToLowerInvariant(),
-            PasswordHash = passwordHasher.Hash(request.Password),
-            Role = UserRoles.AgencyUser,
-            Status = requireVerify ? UserStatuses.PendingPhoneVerification : UserStatuses.Active,
-            PhoneVerifiedAt = requireVerify ? null : DateTime.UtcNow,
-            AgencyId = agency.Id,
-            CreatedAt = DateTime.UtcNow,
-            UpdatedAt = DateTime.UtcNow
-        };
-        db.Users.Add(user);
-        await db.SaveChangesAsync(cancellationToken);
+            var phoneE164 = phoneNormalizer.NormalizeToE164(request.Phone ?? string.Empty);
+            if (await db.Users.AnyAsync(u => u.PhoneE164 == phoneE164, cancellationToken))
+            {
+                logger.LogWarning("Register rejected: phone already registered {PhoneE164}", phoneE164);
+                throw new ConflictAppException("Phone number already registered");
+            }
 
-        await audit.RecordAsync(
-            AuditActions.UserRegistered,
-            user.Id,
-            "user",
-            user.Id.ToString(),
-            new { agencyId = agency.Id, requirePhoneVerification = requireVerify },
-            cancellationToken: cancellationToken);
+            var agency = await ResolveDefaultAgencyAsync(cancellationToken);
+            var requireVerify = authOptions.Value.RequirePhoneVerification;
 
-        if (requireVerify)
-        {
-            await IssuePhoneVerificationAsync(user, "registration", cancellationToken);
+            var user = new User
+            {
+                Id = Guid.NewGuid(),
+                PhoneE164 = phoneE164,
+                FirstName = request.FirstName.Trim(),
+                LastName = request.LastName.Trim(),
+                Email = string.IsNullOrWhiteSpace(request.Email) ? null : request.Email.Trim().ToLowerInvariant(),
+                PasswordHash = passwordHasher.Hash(request.Password),
+                Role = UserRoles.AgencyUser,
+                Status = requireVerify ? UserStatuses.PendingPhoneVerification : UserStatuses.Active,
+                PhoneVerifiedAt = requireVerify ? null : DateTime.UtcNow,
+                AgencyId = agency.Id,
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+            db.Users.Add(user);
+            await db.SaveChangesAsync(cancellationToken);
+
+            await audit.RecordAsync(
+                AuditActions.UserRegistered,
+                user.Id,
+                "user",
+                user.Id.ToString(),
+                new { agencyId = agency.Id, requirePhoneVerification = requireVerify },
+                cancellationToken: cancellationToken);
+
+            if (requireVerify)
+            {
+                await IssuePhoneVerificationAsync(user, "registration", cancellationToken);
+                logger.LogInformation("Register ok (pending verify) userId={UserId} phone={Phone}", user.Id, phoneE164);
+                return new
+                {
+                    userId = user.Id,
+                    phoneE164,
+                    status = user.Status,
+                    message = "Registration successful. Verify phone with the one-time code."
+                };
+            }
+
+            var paye = await payeIssuer.IssueProfileIdAsync(user.Id, cancellationToken);
+            await audit.RecordAsync(
+                AuditActions.PayeProfileIssued,
+                user.Id,
+                "paye_profile",
+                paye.ProfileId,
+                new { issuerMode = paye.IssuerMode, note = "System-issued profile ID; not an official tax identifier" },
+                cancellationToken: cancellationToken);
+
+            var tokens = await IssueTokenPairAsync(user, null, cancellationToken);
+            logger.LogInformation(
+                "Register ok (active+tokens) userId={UserId} phone={Phone} agencyId={AgencyId}",
+                user.Id,
+                phoneE164,
+                agency.Id);
             return new
             {
                 userId = user.Id,
                 phoneE164,
                 status = user.Status,
-                message = "Registration successful. Verify phone with the one-time code."
+                payeProfileId = paye.ProfileId,
+                payeDisclaimer = "This identifier is system-issued for LRP Revenue Intelligence and is not an official tax identifier.",
+                accessToken = tokens.AccessToken,
+                refreshToken = tokens.RefreshToken,
+                tokenType = tokens.TokenType,
+                expiresIn = tokens.ExpiresIn,
+                message = "Registration successful. You can also login with phone and password."
             };
         }
-
-        var paye = await payeIssuer.IssueProfileIdAsync(user.Id, cancellationToken);
-        await audit.RecordAsync(
-            AuditActions.PayeProfileIssued,
-            user.Id,
-            "paye_profile",
-            paye.ProfileId,
-            new { issuerMode = paye.IssuerMode, note = "System-issued profile ID; not an official tax identifier" },
-            cancellationToken: cancellationToken);
-
-        var tokens = await IssueTokenPairAsync(user, null, cancellationToken);
-        return new
+        catch (AppException ex)
         {
-            userId = user.Id,
-            phoneE164,
-            status = user.Status,
-            payeProfileId = paye.ProfileId,
-            payeDisclaimer = "This identifier is system-issued for LRP Revenue Intelligence and is not an official tax identifier.",
-            accessToken = tokens.AccessToken,
-            refreshToken = tokens.RefreshToken,
-            tokenType = tokens.TokenType,
-            expiresIn = tokens.ExpiresIn,
-            message = "Registration successful. You can also login with phone and password."
-        };
+            logger.LogWarning(ex, "Register failed status={Status} message={Message}", ex.StatusCode, ex.Message);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Register unexpected failure");
+            throw;
+        }
     }
 
-    private async Task<Agency> ResolveAgencyAsync(RegisterRequest request, CancellationToken cancellationToken)
+    /// <summary>Demo/default: assign the first active agency (seed DEMO-AGENCY). No agency field on the form.</summary>
+    private async Task<Agency> ResolveDefaultAgencyAsync(CancellationToken cancellationToken)
     {
-        if (request.AgencyId is Guid agencyId && agencyId != Guid.Empty)
-        {
-            return await db.Agencies.FirstOrDefaultAsync(a => a.Id == agencyId && a.IsActive, cancellationToken)
-                ?? throw new BadRequestAppException("Invalid or inactive agency");
-        }
+        var agency = await db.Agencies.FirstOrDefaultAsync(a => a.Code == "DEMO-AGENCY" && a.IsActive, cancellationToken)
+            ?? await db.Agencies.Where(a => a.IsActive).OrderBy(a => a.CreatedAt).FirstOrDefaultAsync(cancellationToken);
 
-        var code = string.IsNullOrWhiteSpace(request.AgencyCode) ? "DEMO-AGENCY" : request.AgencyCode.Trim();
-        return await db.Agencies.FirstOrDefaultAsync(a => a.Code == code && a.IsActive, cancellationToken)
-            ?? throw new BadRequestAppException("Invalid or inactive agency");
+        return agency ?? throw new BadRequestAppException("No active agency is configured. Run seed / contact admin.");
     }
 
     public async Task<object> VerifyPhoneAsync(VerifyPhoneRequest request, CancellationToken cancellationToken = default)
@@ -203,16 +228,30 @@ public sealed class AuthService(
 
     public async Task<object> LoginAsync(LoginRequest request, RequestMeta? meta = null, CancellationToken cancellationToken = default)
     {
-        var phoneE164 = phoneNormalizer.NormalizeToE164(request.Phone);
+        logger.LogInformation("Login attempt phoneLen={PhoneLen} ip={Ip}", request.Phone?.Length ?? 0, meta?.IpAddress);
+
+        string phoneE164;
+        try
+        {
+            phoneE164 = phoneNormalizer.NormalizeToE164(request.Phone ?? string.Empty);
+        }
+        catch (AppException ex)
+        {
+            logger.LogWarning(ex, "Login failed: invalid phone format");
+            throw;
+        }
+
         var user = await db.Users.FirstOrDefaultAsync(u => u.PhoneE164 == phoneE164, cancellationToken);
         if (user is null)
         {
+            logger.LogWarning("Login failed: unknown user phone={Phone}", phoneE164);
             await audit.RecordAsync(AuditActions.LoginFailure, metadata: new { reason = "unknown_user" }, ipAddress: meta?.IpAddress, userAgent: meta?.UserAgent, cancellationToken: cancellationToken);
             throw new UnauthorizedAppException("Invalid credentials");
         }
 
         if (!passwordHasher.Verify(request.Password, user.PasswordHash))
         {
+            logger.LogWarning("Login failed: bad password userId={UserId} phone={Phone}", user.Id, phoneE164);
             await audit.RecordAsync(AuditActions.LoginFailure, user.Id, metadata: new { reason = "bad_password" }, ipAddress: meta?.IpAddress, userAgent: meta?.UserAgent, cancellationToken: cancellationToken);
             throw new UnauthorizedAppException("Invalid credentials");
         }
@@ -239,6 +278,7 @@ public sealed class AuthService(
 
         var tokens = await IssueTokenPairAsync(user, meta, cancellationToken);
         await audit.RecordAsync(AuditActions.LoginSuccess, user.Id, "user", user.Id.ToString(), ipAddress: meta?.IpAddress, userAgent: meta?.UserAgent, cancellationToken: cancellationToken);
+        logger.LogInformation("Login ok userId={UserId} phone={Phone} role={Role}", user.Id, phoneE164, user.Role);
 
         return new
         {

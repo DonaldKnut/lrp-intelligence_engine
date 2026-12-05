@@ -5,6 +5,11 @@ namespace Lrp.Api.Middleware;
 
 public sealed class ExceptionMiddleware(RequestDelegate next, ILogger<ExceptionMiddleware> logger)
 {
+    private static readonly JsonSerializerOptions JsonOpts = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    };
+
     public async Task InvokeAsync(HttpContext context)
     {
         try
@@ -13,29 +18,56 @@ public sealed class ExceptionMiddleware(RequestDelegate next, ILogger<ExceptionM
         }
         catch (AppException ex)
         {
-            logger.LogWarning(ex, "Handled app exception");
-            context.Response.StatusCode = ex.StatusCode;
-            context.Response.ContentType = "application/json";
-            await context.Response.WriteAsync(JsonSerializer.Serialize(new
+            var path = context.Request.Path.Value ?? "";
+            var method = context.Request.Method;
+            if (path.Contains("/auth/", StringComparison.OrdinalIgnoreCase))
             {
-                statusCode = ex.StatusCode,
-                message = ex.Message,
-                error = ex.Error,
-                timestamp = DateTime.UtcNow.ToString("O")
-            }));
+                logger.LogWarning(
+                    ex,
+                    "AUTH {Method} {Path} failed: status={StatusCode} error={Error} message={Message} ip={Ip}",
+                    method,
+                    path,
+                    ex.StatusCode,
+                    ex.Error,
+                    ex.Message,
+                    context.Connection.RemoteIpAddress?.ToString());
+            }
+            else
+            {
+                logger.LogWarning(
+                    ex,
+                    "Handled app exception {Method} {Path} status={StatusCode} message={Message}",
+                    method,
+                    path,
+                    ex.StatusCode,
+                    ex.Message);
+            }
+
+            await WriteErrorAsync(context, ex.StatusCode, ex.Message, ex.Error);
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Unhandled exception");
-            context.Response.StatusCode = 500;
-            context.Response.ContentType = "application/json";
-            await context.Response.WriteAsync(JsonSerializer.Serialize(new
-            {
-                statusCode = 500,
-                message = "Internal server error",
-                error = "Internal Server Error",
-                timestamp = DateTime.UtcNow.ToString("O")
-            }));
+            logger.LogError(
+                ex,
+                "Unhandled exception {Method} {Path} ip={Ip}",
+                context.Request.Method,
+                context.Request.Path.Value,
+                context.Connection.RemoteIpAddress?.ToString());
+
+            await WriteErrorAsync(context, 500, "Internal server error", "Internal Server Error");
         }
+    }
+
+    private static Task WriteErrorAsync(HttpContext context, int statusCode, string message, string error)
+    {
+        context.Response.StatusCode = statusCode;
+        context.Response.ContentType = "application/json";
+        return context.Response.WriteAsync(JsonSerializer.Serialize(new
+        {
+            statusCode,
+            message,
+            error,
+            timestamp = DateTime.UtcNow.ToString("O")
+        }, JsonOpts));
     }
 }
